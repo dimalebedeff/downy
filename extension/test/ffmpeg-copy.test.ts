@@ -24,6 +24,19 @@ describe('ffmpegCopyArgs', () => {
     expect(args.slice(i).join(' ')).toContain('-t 211');
   });
 
+  it('отрезок: всё до точки входа выбрасывается, а не прячется меткой времени', () => {
+    // Копия без перекодирования начинается с ключевого кадра ДО -ss: на
+    // одном сайте с 00:03 в файл ехало всё трёхсекундное интро без звука
+    const args = ffmpegCopyArgs({ url: M3U8, hls: true, cut: { fromSec: 3 } }, 'out.mp4', 'both');
+    const i = args.indexOf('-i');
+    expect(args.slice(i).join(' ')).toContain('-ss 0');
+  });
+
+  it('без начала отрезка обрезать нечего', () => {
+    const args = ffmpegCopyArgs({ url: M3U8, hls: true, cut: { toSec: 60 } }, 'out.mp4', 'both');
+    expect(args).not.toContain('-ss');
+  });
+
   it('заголовки и выбор дорожки', () => {
     const args = ffmpegCopyArgs(
       { url: MP4, headers: { userAgent: 'UA', referer: 'https://site/' } },

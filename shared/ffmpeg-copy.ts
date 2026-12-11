@@ -24,6 +24,12 @@ export function ffmpegCopyArgs(req: FfmpegCopySource, outFile: string, streams: 
   // -ss до -i — быстрый пропуск до ключевого кадра, без чтения всего начала
   if (req.cut?.fromSec) args.push('-ss', String(req.cut.fromSec));
   args.push('-i', req.url);
+  // Копия без перекодирования стартует с ключевого кадра ДО точки входа, и
+  // лишнее прячется отрицательной меткой времени. Многие плееры её не чтят:
+  // на одном сайте отрезок с 00:03 начинался с трёхсекундного интро без звука.
+  // -ss 0 на выходе выбрасывает всё до точки входа; копия видео сама ждёт
+  // первого ключевого кадра, так что файл начинается чисто
+  if (req.cut?.fromSec) args.push('-ss', '0');
   if (streams === 'video') args.push('-map', '0:v');
   else if (streams === 'audio') args.push('-map', '0:a');
   args.push('-c', 'copy');

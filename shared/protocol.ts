@@ -228,6 +228,8 @@ export interface ThumbRequest {
   type: 'thumb';
   reqId: string;
   url: string;
+  /** Вход — HLS-плейлист: читать без Range (см. ffmpegCopyArgs) */
+  hls?: boolean;
   headers?: {
     referer?: string;
     userAgent?: string;

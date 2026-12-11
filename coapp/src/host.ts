@@ -827,6 +827,8 @@ function runThumb(req: ThumbRequest, done: () => void): void {
   const args = ['-hide_banner', '-loglevel', 'error', '-nostdin'];
   if (req.headers?.userAgent) args.push('-user_agent', req.headers.userAgent);
   if (req.headers?.referer) args.push('-referer', req.headers.referer);
+  // Плейлист без Range — иначе один CDN обрывает его на полуслове
+  if (req.hls) args.push('-seekable', '0');
   args.push(
     '-ss', '1',
     '-i', req.url,

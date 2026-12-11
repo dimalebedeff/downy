@@ -15,6 +15,7 @@ import { isNewerVersion, REPO } from './lib/update';
 import { applyReorder, isUnfinished, nextToStart, normalizeOrder, probeRetryDelay } from './lib/queue';
 import { nextSpeed, type SpeedTrack } from './lib/speed';
 import { withCutSuffix } from './lib/cut';
+import { thumbSource } from './lib/thumb';
 import { qualityOptions } from './lib/ytdlp-formats';
 import { assetIds, imageStem, previewSiblings } from './lib/pick';
 import { pickBestMedia } from './lib/media-probe';
@@ -948,10 +949,12 @@ function requestThumb(item: MediaItem): void {
   thumbTried.add(item.url);
   const reqId = crypto.randomUUID();
   pendingThumbs.set(reqId, { tabId: item.tabId, url: item.url });
+  const src = thumbSource(item);
   const res = sendToCoApp({
     type: 'thumb',
     reqId,
-    url: item.url,
+    url: src.url,
+    hls: src.hls,
     headers: { referer: item.frameUrl ?? item.pageUrl, userAgent: navigator.userAgent },
   });
   if (!res.ok) {
