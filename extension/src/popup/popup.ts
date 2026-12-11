@@ -8,6 +8,7 @@ import { filterPageItems, groupMediaItems, samePage } from '../lib/media-group';
 import { isProbablyVideo } from '../lib/media-detect';
 import { diffJobs } from '../lib/jobs-diff';
 import { isUnfinished, mergeVisibleOrder, pausedLabel } from '../lib/queue';
+import { thumbCandidates } from '../lib/thumb';
 import { siteNote } from '../lib/unsupported';
 import { classifyYtdlpError } from '../lib/ytdlp-errors';
 import { qualityOptions } from '../lib/ytdlp-formats';
@@ -228,10 +229,24 @@ function coverUrlFor(item: MediaItem): string | undefined {
   return [item.thumb, pageThumb].find((u) => u?.startsWith('http'));
 }
 
-/** Для показа: настоящее превью (http: poster/og:image) важнее нашего
- *  canvas-стопкадра (data:) — на ютубе плеер без poster давал кадр вместо обложки. */
-function displayThumb(...cands: (string | undefined)[]): string | undefined {
-  return cands.find((u) => u?.startsWith('http')) ?? cands.find(Boolean);
+/**
+ * Кладёт превью в коробку: упала картинка — пробуем следующего кандидата
+ * (обложку CDN мог не отдать без Referer, а наш стопкадр — вот он).
+ * false — показывать нечего.
+ */
+function fillThumb(box: HTMLDivElement, cands: string[]): boolean {
+  if (cands.length === 0) return false;
+  const img = document.createElement('img');
+  img.alt = '';
+  let i = 0;
+  img.addEventListener('error', () => {
+    i++;
+    if (i < cands.length) img.src = cands[i];
+    else img.remove();
+  });
+  img.src = cands[0];
+  box.append(img);
+  return true;
 }
 
 function downloadCover(item: MediaItem, coverUrl: string): void {
@@ -396,14 +411,7 @@ function renderMedia(): void {
 
     const thumbBox = document.createElement('div');
     thumbBox.className = 'thumb';
-    const thumbSrc = displayThumb(item.thumb, pageThumb);
-    if (thumbSrc) {
-      const img = document.createElement('img');
-      img.src = thumbSrc;
-      img.alt = '';
-      img.addEventListener('error', () => img.remove());
-      thumbBox.append(img);
-    } else {
+    if (!fillThumb(thumbBox, thumbCandidates(item.thumb, pageThumb))) {
       thumbBox.textContent = item.kind !== 'direct' || item.contentType?.startsWith('video') ? '🎬' : '🎵';
     }
     // У эфира длительности не существует: то, что пишут в манифесте, — размер
@@ -463,14 +471,7 @@ function pageVideoCard(pv: PageVideo): HTMLLIElement {
   // Обложка из разведки — третий источник, и на ютубе единственный рабочий:
   // кадр со страницы там не снять (чужой домен пачкает canvas), постера у
   // плеера нет, и карточка оставалась с киноленточкой вместо картинки
-  const thumbSrc = displayThumb(pv.thumb, probeReady?.thumbnailUrl, pageThumb);
-  if (thumbSrc) {
-    const img = document.createElement('img');
-    img.src = thumbSrc;
-    img.alt = '';
-    img.addEventListener('error', () => img.remove());
-    thumbBox.append(img);
-  } else {
+  if (!fillThumb(thumbBox, thumbCandidates(pv.thumb, probeReady?.thumbnailUrl, pageThumb))) {
     thumbBox.textContent = '🎬';
   }
   // Превью страницы достаёт yt-dlp — работает и там, где кадр не снять
