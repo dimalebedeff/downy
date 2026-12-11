@@ -486,6 +486,10 @@ async function addHls(
       }
       upsertItem({ ...base, variants });
     } else {
+      // Плеер просит мастер и вариант почти разом (бывает и за 60 мс): пока
+      // мы качали вариант, мастер успел его вычеркнуть. Проверка на входе
+      // уже устарела — без повторной вариант встаёт второй карточкой
+      if (tabVariantUrls.get(tabId)?.has(url)) return;
       // У эфира EXTINF считают буфер, а не ролик: полминуты вместо «идёт сейчас»
       const live = isLivePlaylist(text);
       const durationSec = live ? undefined : playlistDuration(text) || undefined;

@@ -15,6 +15,7 @@ import {
   ytdlpCommonArgs,
 } from '../../shared/ytdlp';
 import { cookiesToHeader } from '../../shared/cookies';
+import { ffmpegCopyArgs, type FfmpegCopySource } from '../../shared/ffmpeg-copy';
 import { parseFfmpegInfo, type ProbedMedia } from '../../shared/ffmpeg-info';
 import { readMessages, sendMessage } from './nm';
 import type {
@@ -251,7 +252,7 @@ function startHls(req: HlsJobRequest): void {
   // ffmpeg (последовательный) — фолбэк и путь для отрезков: -ss пропускает
   // сегменты до начала, качается только нужный кусок
   if (engine.ytdlpWorks() && !req.cut) startHlsYtdlp(req, outFile, streams);
-  else startFfmpegCopy(req, outFile, streams);
+  else startFfmpegCopy({ ...req, hls: true }, outFile, streams);
 }
 
 function startHlsYtdlp(req: HlsJobRequest, outFile: string, streams: StreamSelection): void {
@@ -288,7 +289,7 @@ function startHlsYtdlp(req: HlsJobRequest, outFile: string, streams: StreamSelec
     // ffmpeg куки не получает: заголовки ему идут строкой командной строки
     dropCookieFile(req.jobId);
     cleanupPartials(dlFile);
-    startFfmpegCopy(req, outFile, streams);
+    startFfmpegCopy({ ...req, hls: true }, outFile, streams);
   };
 
   child.on('error', (e) => {
@@ -372,27 +373,10 @@ function stripTracks(jobId: string, srcFile: string, outFile: string, streams: '
   child.on('close', finish);
 }
 
-interface FfmpegCopySource {
-  jobId: string;
-  url: string;
-  cut?: CutRange;
-  headers?: { referer?: string; userAgent?: string };
-}
+type FfmpegCopyJob = FfmpegCopySource & { jobId: string };
 
-function startFfmpegCopy(req: FfmpegCopySource, outFile: string, streams: StreamSelection): void {
-  const args = ['-y', '-nostdin', '-hide_banner'];
-  if (req.headers?.userAgent) args.push('-user_agent', req.headers.userAgent);
-  if (req.headers?.referer) args.push('-referer', req.headers.referer);
-  // -ss до -i — быстрый пропуск до ключевого кадра, без чтения всего начала
-  if (req.cut?.fromSec) args.push('-ss', String(req.cut.fromSec));
-  args.push('-i', req.url);
-  if (streams === 'video') args.push('-map', '0:v');
-  else if (streams === 'audio') args.push('-map', '0:a');
-  args.push('-c', 'copy');
-  const cutDur = req.cut?.toSec != null ? req.cut.toSec - (req.cut.fromSec ?? 0) : undefined;
-  if (cutDur && cutDur > 0) args.push('-t', String(cutDur));
-  if (/\.(mp4|m4a|mov)$/i.test(outFile)) args.push('-movflags', '+faststart');
-  args.push('-progress', 'pipe:1', outFile);
+function startFfmpegCopy(req: FfmpegCopyJob, outFile: string, streams: StreamSelection): void {
+  const args = ffmpegCopyArgs(req, outFile, streams);
 
   log('ffmpeg start', req.jobId, req.url, '->', outFile);
   const child = spawn(ffmpegPath, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
