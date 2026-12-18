@@ -4,6 +4,7 @@
 // Стримы через MSE (blob:) в первую часть не попадают — их видит background
 // по сети, а прицел отдаёт такие ролики yt-dlp по адресу поста.
 
+import { isReducedImage, largestSameImage } from './lib/instagram-image';
 import { backgroundImageUrl, bestFromSrcset, isPostLink, meetsPickThreshold } from './lib/pick';
 import { siteNote } from './lib/unsupported';
 import { isTelegramWeb } from './lib/telegram';
@@ -1084,6 +1085,42 @@ chrome.runtime.onMessage.addListener(
     }
   },
 );
+
+// ---------- Instagram: картинка в полном размере ----------
+
+/** Дольше ждать не стоит: лучше сразу отдать то, что на экране */
+const FULL_IMAGE_TIMEOUT_MS = 4000;
+
+/** Страница, в данных которой лежит картинка. В ленте это пост, а не лента */
+function imagePage(url: string): string {
+  for (const img of document.querySelectorAll('img')) {
+    if (img.currentSrc !== url && img.src !== url && !img.srcset.includes(url)) continue;
+    const links = img.closest('article')?.querySelectorAll('a') ?? [];
+    for (const a of links) if (/\/(p|reel)\/[\w-]{5,}/.test(a.pathname)) return a.href;
+    break;
+  }
+  return location.href;
+}
+
+async function fullImageUrl(url: string): Promise<string | null> {
+  // Данные открытой страницы уже здесь — ждать нечего
+  for (const s of document.querySelectorAll('script[data-sjs]')) {
+    const found = largestSameImage(s.textContent ?? '', url);
+    if (found && !isReducedImage(found)) return found;
+  }
+  try {
+    const resp = await fetch(imagePage(url), { signal: AbortSignal.timeout(FULL_IMAGE_TIMEOUT_MS) });
+    return resp.ok ? largestSameImage(await resp.text(), url) : null;
+  } catch {
+    return null;
+  }
+}
+
+chrome.runtime.onMessage.addListener((msg: { type?: string; url?: string }, _sender, sendResponse) => {
+  if (msg?.type !== 'full-image' || !TOP_FRAME || !msg.url) return undefined;
+  void fullImageUrl(msg.url).then((url) => sendResponse({ url }));
+  return true; // ответ придёт позже
+});
 
 // ---------- Telegram: файл читает вкладка, а не помощник ----------
 //

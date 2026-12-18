@@ -1,3 +1,4 @@
+import { isReducedImage } from './lib/instagram-image';
 import { classifyMedia, isProbablyVideo } from './lib/media-detect';
 import { canonicalMediaUrl, sniffMuted, stripHash } from './lib/media-group';
 import {
@@ -1375,6 +1376,22 @@ function setPicker(tabId: number, on: boolean, why = ''): void {
   tellFrames(tabId, { type: 'picker', on });
 }
 
+/** Полный размер картинки Instagram. Ищет вкладка: данные страницы у неё.
+ *  Не нашла — качаем то, что на экране */
+async function fullImage(tabId: number, url: string): Promise<string> {
+  if (!isReducedImage(url)) return url;
+  try {
+    const res = (await chrome.tabs.sendMessage(tabId, { type: 'full-image', url }, { frameId: 0 })) as
+      | { url?: string | null }
+      | undefined;
+    if (res?.url) return res.url;
+  } catch {
+    // вкладку закрыли или перезагрузили
+  }
+  log('page', 'крупнее картинки не нашлось');
+  return url;
+}
+
 /** Качества для меню на странице. Пусто — выбирать не из чего, качаем сразу. */
 function pickVariants(item: MediaItem | undefined, pageUrl?: string): PickVariant[] {
   if (item?.variants && item.variants.length > 1) {
@@ -1494,9 +1511,10 @@ async function handlePick(
         };
       }
     }
-    log('page', `взяли картинку ${msg.url.slice(0, 160)}`);
+    const imageUrl = await fullImage(tabId, msg.url);
+    log('page', `взяли картинку ${imageUrl.slice(0, 160)}`);
     const item: MediaItem = {
-      url: msg.url,
+      url: imageUrl,
       kind: 'direct',
       tabId,
       foundAt: Date.now(),
