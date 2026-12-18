@@ -52,6 +52,11 @@ export function toNetscapeCookieFile(cookies: BrowserCookie[]): string | null {
   return ['# Netscape HTTP Cookie File', ...rows].join('\n');
 }
 
+/** Запрос для лога: куки равны входу на сайт, в файле на диске им не место */
+export function redactCookies<T extends object>(msg: T): T {
+  return 'cookies' in msg && msg.cookies ? { ...msg, cookies: '<скрыто>' } : msg;
+}
+
 /**
  * Тот же набор, но заголовком одного запроса. Домены здесь уже не различить,
  * поэтому такой файл расширение собирает под конкретный адрес — ровно те

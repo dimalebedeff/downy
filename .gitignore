@@ -7,6 +7,7 @@ coapp/run-host.bat
 .claude/settings.local.json
 .scratch/
 *.log
+__pycache__/
 .update-files.json
 
 CLAUDE.md

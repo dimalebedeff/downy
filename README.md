@@ -67,6 +67,7 @@ coapp/       нативный хост (Node.js, Native Messaging)
   src/host.ts         задания: HLS через ffmpeg, прямые файлы, yt-dlp, кадры-превью
   install.mjs         регистрация native messaging host в реестре
   fetch-bins.mjs      загрузка ffmpeg/yt-dlp в coapp/bin
+  plugins/            наши плагины для yt-dlp
 shared/      общий код
   protocol.ts         типы сообщений расширение ↔ CoApp
   ytdlp.ts            движок yt-dlp: разведка форматов и скачивание

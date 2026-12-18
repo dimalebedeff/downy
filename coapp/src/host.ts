@@ -14,7 +14,7 @@ import {
   forgetYtdlpArgs,
   ytdlpCommonArgs,
 } from '../../shared/ytdlp';
-import { cookiesToHeader } from '../../shared/cookies';
+import { cookiesToHeader, redactCookies } from '../../shared/cookies';
 import { ffmpegCopyArgs, type FfmpegCopySource } from '../../shared/ffmpeg-copy';
 import { parseFfmpegInfo, type ProbedMedia } from '../../shared/ffmpeg-info';
 import { readMessages, sendMessage } from './nm';
@@ -1123,7 +1123,7 @@ readMessages((raw) => {
   } else if (msg.type !== 'ping' && msg.type !== 'page_chunk') {
     // Куски файла — мегабайт base64 каждый, в логе им не место
     // ping сыплется каждые пару секунд и не несёт ничего — в лог не пускаем
-    log('recv', JSON.stringify(msg).slice(0, 300));
+    log('recv', JSON.stringify(redactCookies(msg)).slice(0, 300));
   }
   switch (msg.type) {
     case 'ping': {

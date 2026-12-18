@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cookiesToHeader, toNetscapeCookieFile, type BrowserCookie } from '../../shared/cookies';
+import { cookiesToHeader, redactCookies, toNetscapeCookieFile, type BrowserCookie } from '../../shared/cookies';
 
 const TAB = '\t';
 const NL = '\n';
@@ -92,5 +92,19 @@ describe('cookiesToHeader', () => {
   it('пустой ввод не превращаем в пустой заголовок', () => {
     expect(cookiesToHeader(undefined)).toBeUndefined();
     expect(cookiesToHeader('')).toBeUndefined();
+  });
+});
+
+describe('redactCookies', () => {
+  it('в лог уходит запрос без значений кук, а сам запрос цел', () => {
+    const req = { type: 'probe', pageUrl: 'https://example.com/', cookies: 'sid\tsecret' };
+    expect(JSON.stringify(redactCookies(req))).not.toContain('secret');
+    expect(redactCookies(req).pageUrl).toBe(req.pageUrl);
+    expect(req.cookies).toBe('sid\tsecret');
+  });
+
+  it('запрос без кук не трогает', () => {
+    const req = { type: 'probe' };
+    expect(redactCookies(req)).toBe(req);
   });
 });

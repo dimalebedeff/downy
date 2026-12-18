@@ -27,15 +27,24 @@ export function forgetYtdlpArgs(): void {
   commonArgsCache.clear();
 }
 
-/** Знает ли эта сборка такой флаг. Неизвестный флаг — не предупреждение,
- *  а exit 2: yt-dlp не делает вообще ничего. */
-function supportsFlag(ytdlpPath: string, flag: string): boolean {
+/** Справка этой сборки: по ней видно, какие флаги она знает. Неизвестный
+ *  флаг — не предупреждение, а exit 2: yt-dlp не делает вообще ничего.
+ *  Запуск стоит полторы секунды, поэтому читаем её один раз на все флаги. */
+function readHelp(ytdlpPath: string): string {
   try {
     const r = spawnSync(ytdlpPath, ['--help'], { encoding: 'utf8', windowsHide: true, timeout: 20_000 });
-    return (r.stdout ?? '').includes(flag);
+    return r.stdout ?? '';
   } catch {
-    return false;
+    return '';
   }
+}
+
+/** Наши плагины лежат рядом с папкой бинарников. Несуществующий путь для
+ *  yt-dlp — фатальная ошибка, поэтому без папки флаг не передаём. */
+function pluginDir(ytdlpPath: string): string | null {
+  if (!path.isAbsolute(ytdlpPath)) return null; // yt-dlp из PATH
+  const dir = path.join(path.dirname(ytdlpPath), '..', 'plugins');
+  return fs.existsSync(dir) ? dir : null;
 }
 
 /**
@@ -54,9 +63,10 @@ export function ytdlpCommonArgs(ytdlpPath: string): string[] {
   const cached = commonArgsCache.get(ytdlpPath);
   if (cached) return cached;
   const args = [...BASE_ARGS];
-  if (supportsFlag(ytdlpPath, '--js-runtimes')) {
-    args.push('--js-runtimes', `node:${process.execPath}`);
-  }
+  const help = readHelp(ytdlpPath);
+  if (help.includes('--js-runtimes')) args.push('--js-runtimes', `node:${process.execPath}`);
+  const plugins = pluginDir(ytdlpPath);
+  if (plugins && help.includes('--plugin-dirs')) args.push('--plugin-dirs', plugins);
   commonArgsCache.set(ytdlpPath, args);
   return args;
 }
