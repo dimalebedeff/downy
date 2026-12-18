@@ -28,8 +28,9 @@ function parseAttrs(s: string): Record<string, string> {
 
 export function variantLabel(resolution?: string, bandwidth?: number): string {
   if (resolution) {
-    const m = resolution.match(/x(\d+)/i);
-    return m ? `${m[1]}p` : resolution;
+    // По короткой стороне: вертикальный 1080x1920 — тоже 1080p
+    const m = resolution.match(/(\d+)x(\d+)/i);
+    return m ? `${Math.min(Number(m[1]), Number(m[2]))}p` : resolution;
   }
   if (bandwidth) return `${Math.round(bandwidth / 1000)} kbps`;
   return 'поток';

@@ -81,7 +81,7 @@ export interface YtdlpJobRequest {
    * не задано — yt-dlp именует по своему шаблону.
    */
   filenameStem?: string;
-  /** Планка качества: не выше этой высоты (720, 1080, …). Нет — лучшее. */
+  /** Планка качества по короткой стороне (720, 1080, …). Нет — лучшее. */
   maxHeight?: number;
   /** Резюм после паузы: точный путь недокачанного файла (без uniquePath) */
   resumePath?: string;
@@ -154,6 +154,7 @@ export interface ProbeRequest {
 
 /** Один формат из разведки — только то, что нужно для выбора качества */
 export interface ProbeFormat {
+  /** Качество: короткая сторона кадра, у вертикального ролика — ширина */
   height?: number;
   fps?: number;
   hasVideo: boolean;

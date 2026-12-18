@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { qualityOptions } from '../src/lib/ytdlp-formats';
-import { ytdlpCommonArgs } from '../../shared/ytdlp';
+import { qualityHeight, ytdlpCommonArgs, ytdlpFormatArgs } from '../../shared/ytdlp';
+import { variantLabel } from '../src/lib/m3u8';
 import type { ProbeFormat } from '../../shared/protocol';
 
 const MB = 1024 * 1024;
@@ -55,6 +56,34 @@ describe('qualityOptions', () => {
   it('аудио-форматы и форматы без высоты не создают пунктов', () => {
     expect(qualityOptions([audio(50 * MB), { hasVideo: true, hasAudio: false }])).toEqual([]);
     expect(qualityOptions([])).toEqual([]);
+  });
+});
+
+describe('качество меряем по короткой стороне', () => {
+  it('вертикальный ролик 1080×1920 — это 1080p, как и горизонтальный', () => {
+    expect(qualityHeight(1080, 1920)).toBe(1080);
+    expect(qualityHeight(1920, 1080)).toBe(1080);
+  });
+
+  it('известна одна сторона — берём её, ничего — ничего', () => {
+    expect(qualityHeight(null, 720)).toBe(720);
+    expect(qualityHeight(undefined, null)).toBeUndefined();
+  });
+
+  it('потолок не режет вертикальное видео по высоте', () => {
+    const args = ytdlpFormatArgs('both', 1080);
+    expect(args.join(' ')).not.toContain('height<=');
+    expect(args.slice(-2)).toEqual(['-S', 'res:1080']);
+  });
+
+  it('без потолка и для звука ограничения нет', () => {
+    expect(ytdlpFormatArgs('both')).not.toContain('-S');
+    expect(ytdlpFormatArgs('audio', 1080)).not.toContain('-S');
+  });
+
+  it('подписи HLS-вариантов считают так же', () => {
+    expect(variantLabel('1080x1920')).toBe('1080p');
+    expect(variantLabel('1920x1080')).toBe('1080p');
   });
 });
 

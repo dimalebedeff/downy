@@ -126,12 +126,21 @@ export function killProcessTree(child: ChildProcess): void {
   child.kill();
 }
 
-/** Формат-строка yt-dlp: предпочитаем mp4/m4a, качество не выше maxHeight */
+/** «1080p» — это короткая сторона кадра: у вертикального ролика 1080×1920
+ *  качество то же, что у горизонтального 1920×1080 */
+export function qualityHeight(width?: number | null, height?: number | null): number | undefined {
+  const sides = [width, height].filter((s): s is number => !!s);
+  return sides.length ? Math.min(...sides) : undefined;
+}
+
+/** Формат-строка yt-dlp: предпочитаем mp4/m4a, качество не выше maxHeight.
+ *  Потолок — сортировкой, а не фильтром: res меряет по короткой стороне, а
+ *  если ниже потолка ничего нет, берёт ближайшее, вместо отказа. */
 export function ytdlpFormatArgs(streams: StreamSelection, maxHeight?: number): string[] {
-  const h = maxHeight ? `[height<=${maxHeight}]` : '';
-  if (streams === 'video') return ['-f', `bestvideo${h}[ext=mp4]/bestvideo${h}/best${h}`];
   if (streams === 'audio') return ['-f', 'bestaudio[ext=m4a]/bestaudio/best'];
-  return ['-f', `bestvideo${h}[ext=mp4]+bestaudio[ext=m4a]/bestvideo${h}+bestaudio/best${h}`];
+  const cap = maxHeight ? ['-S', `res:${maxHeight}`] : [];
+  if (streams === 'video') return ['-f', 'bestvideo[ext=mp4]/bestvideo/best', ...cap];
+  return ['-f', 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best', ...cap];
 }
 
 export interface YtdlpProgress {
@@ -193,6 +202,7 @@ export function makeYtdlpStdoutHandler(
 const PROBE_TIMEOUT_MS = 30_000;
 
 interface YtdlpJsonFormat {
+  width?: number | null;
   height?: number | null;
   fps?: number | null;
   vcodec?: string | null;
@@ -232,7 +242,7 @@ export interface YtdlpDownloadOptions {
    * подберётся сам, имя защищено от перезаписи; нет — yt-dlp именует по шаблону.
    */
   filenameStem?: string;
-  /** Планка качества: не выше этой высоты (720, 1080, …). Нет — лучшее. */
+  /** Планка качества по короткой стороне (720, 1080, …). Нет — лучшее. */
   maxHeight?: number;
   /** Резюм после паузы: точный путь недокачанного файла (без uniquePath) */
   resumePath?: string;
@@ -316,7 +326,7 @@ export function createYtdlpEngine(o: { binDir: string; log?: Log }): YtdlpEngine
             formats?: YtdlpJsonFormat[];
           };
           const formats: ProbeFormat[] = (info.formats ?? []).map((f) => ({
-            height: f.height ?? undefined,
+            height: qualityHeight(f.width, f.height),
             fps: f.fps ?? undefined,
             hasVideo: !!f.vcodec && f.vcodec !== 'none',
             hasAudio: !!f.acodec && f.acodec !== 'none',
@@ -376,6 +386,11 @@ export function createYtdlpEngine(o: { binDir: string; log?: Log }): YtdlpEngine
     let settled = false;
     if (presetOutFile) events.onFile?.(presetOutFile);
 
+    // Какие дорожки выбраны — в лог: иначе жалобу на качество не разобрать
+    child.stdout?.on('data', (d: Buffer) => {
+      const picked = d.toString().match(/Downloading \d+ format\(s\): (\S+)/);
+      if (picked) log('yt-dlp формат:', picked[1]);
+    });
     child.stdout?.on('data', makeYtdlpStdoutHandler(
       (p) => events.onProgress?.(p),
       (f) => {
