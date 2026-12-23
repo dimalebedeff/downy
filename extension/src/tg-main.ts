@@ -6,6 +6,7 @@
 // попросят ещё. Наружу ничего не уходит: только в соседний контент-скрипт.
 
 import { PAGE_CHUNK_BYTES, parseContentRange } from './lib/telegram';
+import { chatPhoto } from './lib/telegram-photo';
 
 interface Req {
   __downy: 'tg-req';
@@ -55,7 +56,9 @@ async function nextPiece(r: Reader): Promise<Uint8Array> {
     if (!r.blob) {
       const resp = await fetch(r.url).catch(() => null);
       if (!resp?.ok) throw new Error('Файл пропал из вкладки — кликни по нему прицелом ещё раз');
-      r.blob = await resp.blob();
+      const blob = await resp.blob();
+      // Только при первом чтении, до передачи размера и байтов помощнику.
+      r.blob = !r.offset && !blob.type.startsWith('video/') ? await chatPhoto(r.url, blob) : blob;
       r.total = r.blob.size;
     }
     return new Uint8Array(await r.blob.slice(r.offset, r.offset + PAGE_CHUNK_BYTES).arrayBuffer());
