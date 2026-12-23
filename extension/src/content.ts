@@ -7,7 +7,7 @@
 import { isReducedImage, largestSameImage } from './lib/instagram-image';
 import { backgroundImageUrl, bestFromSrcset, isPostLink, meetsPickThreshold } from './lib/pick';
 import { siteNote } from './lib/unsupported';
-import { isTelegramWeb } from './lib/telegram';
+import { isTelegramWeb, telegramViewerMedia } from './lib/telegram';
 import { fmtEta, fmtSize, fmtSpeed } from './lib/progress';
 import { pausedLabel } from './lib/queue';
 import { typeIconSvg, type FileKind } from './lib/media-icon';
@@ -271,6 +271,18 @@ let menuEl: HTMLDivElement | null = null;
  *  первого выглядели бы уже скачанными. */
 const takenKeys = new Set<string>();
 
+// Web A открывает просмотрщик через showModal(). Даже максимальный z-index
+// не поднимает рамку над таким окном, а кнопки снаружи становятся неактивны.
+function syncTelegramDialog(): void {
+  if (!ON_TELEGRAM || !shadow) return;
+  const host = shadow.host;
+  const dialog = document.querySelector('dialog#MediaViewer:modal');
+  const parent = dialog ?? document.documentElement;
+  if (host.parentElement === parent) return;
+  parent.append(host);
+  dialog?.addEventListener('close', syncTelegramDialog, { once: true });
+}
+
 /** Своя песочница стилей: вёрстка сайта не должна ломать прицел, а рамки —
  *  лезть в саму страницу. Хост мышь не ловит, ловит только меню внутри. */
 function ui(): ShadowRoot {
@@ -388,6 +400,7 @@ function ui(): ShadowRoot {
   ].join('\n');
   shadow.append(style);
   document.documentElement.append(host);
+  syncTelegramDialog();
   return shadow;
 }
 
@@ -523,6 +536,15 @@ function imageTarget(el: Element, url: string): PickTarget {
 /** Видео важнее картинки, но постер плеера и превью в ленте — тоже добыча.
  *  Нашли под курсором оба — не решаем за человека, показываем выбор. */
 function pickAt(x: number, y: number): PickTarget | null {
+  if (ON_TELEGRAM) {
+    syncTelegramDialog();
+    const media = telegramViewerMedia(document.elementFromPoint(x, y), el =>
+      hits(el, x, y) && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }),
+    );
+    if (media === null) return null;
+    if (media instanceof HTMLVideoElement) return videoTarget(media);
+    if (media) return imageTarget(media, media.currentSrc || media.src);
+  }
   const video = videoAt(x, y);
   const image = imageAt(x, y);
   if (!video) return image;
@@ -914,6 +936,7 @@ async function send(t: PickTarget, opts: SendOpts = {}): Promise<void> {
 }
 
 function setPicker(on: boolean): void {
+  if (on) syncTelegramDialog();
   if (pickerOn === on) return;
   pickerOn = on;
   setCursor(on);
@@ -978,7 +1001,7 @@ document.addEventListener(
       const t = pickAt(clientX, clientY);
       // Тот же элемент — рамка уже на месте, лишний раз не дёргаем.
       // Alt мог поменять саму добычу, тогда перерисовываем в любом случае
-      if (!altChanged && t?.el === hovered?.el) return;
+      if (!altChanged && t?.el === hovered?.el && t?.url === hovered?.url) return;
       hovered = t;
       drawFrame(t);
     });

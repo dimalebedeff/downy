@@ -5,6 +5,7 @@ import {
   parseContentRange,
   telegramFileInfo,
   telegramStem,
+  telegramViewerMedia,
 } from '../src/lib/telegram';
 
 const kStream = (data: object): string =>
@@ -73,5 +74,31 @@ describe('telegramStem', () => {
   it('безымянное: расширение по типу, имя — откуда', () => {
     expect(telegramStem({ mimeType: 'video/webm' }, 'video')).toEqual({ stem: 'Видео из Telegram', ext: 'webm' });
     expect(telegramStem({}, 'image')).toEqual({ stem: 'Фото из Telegram', ext: 'jpg' });
+  });
+});
+
+describe('telegramViewerMedia', () => {
+  const photo = (width: number) => ({
+    tagName: 'IMG', currentSrc: 'blob:https://web.telegram.org/' + width,
+    naturalWidth: width, naturalHeight: width,
+  });
+  const video = { tagName: 'VIDEO', currentSrc: kStream({ size: 12 }) };
+  const top = (...media: object[]) => ({
+    closest: () => ({ querySelectorAll: () => media }),
+  }) as unknown as Element;
+
+  it('выбирает загруженное фото крупнее превью, пропуская соседний слайд', () => {
+    const full = photo(1600);
+    const next = photo(2048);
+    expect(telegramViewerMedia(top(photo(320), full, next), el => !Object.is(el, next))).toBe(full);
+  });
+
+  it('берёт запущенный ролик поверх постера', () => {
+    expect(telegramViewerMedia(top(photo(640), video), () => true)).toBe(video);
+  });
+
+  it('на полях просмотрщика не ищет медиа в чате, в самом чате оставляет обычный поиск', () => {
+    expect(telegramViewerMedia(top(video), () => false)).toBeNull();
+    expect(telegramViewerMedia({ closest: () => null } as unknown as Element, () => true)).toBeUndefined();
   });
 });

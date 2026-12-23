@@ -34,6 +34,26 @@ export function isTelegramMediaUrl(url: string | undefined): boolean {
   }
 }
 
+/** undefined — обычный чат, null — фон просмотрщика, сквозь него не целимся. */
+export function telegramViewerMedia(
+  top: Element | null,
+  underCursor: (el: Element) => boolean,
+): HTMLImageElement | HTMLVideoElement | null | undefined {
+  const viewer = top?.closest('.media-viewer-whole, #MediaViewer');
+  if (!viewer) return undefined;
+
+  // Web K и Web A кладут поверх слайда отдельный слой для жестов.
+  // В K превью и полное фото могут некоторое время лежать друг на друге.
+  const selector = '.media-viewer-mover.active :is(img, video), .MediaViewerContent :is(img, video)';
+  let best: HTMLImageElement | null = null;
+  for (const el of viewer.querySelectorAll<HTMLImageElement | HTMLVideoElement>(selector)) {
+    if (!isTelegramMediaUrl(el.currentSrc || el.src) || !underCursor(el)) continue;
+    if (!('naturalWidth' in el)) return el;
+    if (el.naturalWidth * el.naturalHeight > (best ? best.naturalWidth * best.naturalHeight : 0)) best = el;
+  }
+  return best;
+}
+
 export interface TelegramFileInfo {
   size?: number;
   mimeType?: string;
