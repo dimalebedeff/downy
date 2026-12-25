@@ -5,7 +5,7 @@
 // по сети, а прицел отдаёт такие ролики yt-dlp по адресу поста.
 
 import { isReducedImage, largestSameImage } from './lib/instagram-image';
-import { backgroundImageUrl, bestFromSrcset, isPostLink, meetsPickThreshold } from './lib/pick';
+import { backgroundImageUrl, bestFromSrcset, isPostLink, isTikTokVideo, meetsPickThreshold } from './lib/pick';
 import { siteNote } from './lib/unsupported';
 import { isTelegramWeb, telegramViewerMedia } from './lib/telegram';
 import { fmtEta, fmtSize, fmtSpeed } from './lib/progress';
@@ -24,6 +24,7 @@ let sentMse: { key: string; hasThumb: boolean } | null = null;
 let mseHref = location.href; // SPA меняет ролик без перезагрузки — начинаем сначала
 /** Telegram Web: его фото и ролики живут по blob- и stream-адресам вкладки */
 const ON_TELEGRAM = isTelegramWeb(location.href);
+const ON_TIKTOK = /(^|\.)tiktok\.com$/i.test(location.hostname);
 
 function absUrl(raw: string): string | null {
   try {
@@ -453,6 +454,14 @@ function videoTarget(v: HTMLVideoElement): PickTarget {
   const src = v.currentSrc || v.src || '';
   // Telegram кладёт в blob готовый файл, а не MSE-поток — его можно прочитать
   if (ON_TELEGRAM && src.startsWith('blob:')) return { el: v, kind: 'video', url: src };
+  // В плеере TikTok может быть только 540p. Все качества доступны по адресу
+  // поста. В ленте ограничиваем поиск карточкой, чтобы не взять соседа.
+  if (ON_TIKTOK) {
+    const card = v.closest('article, [data-e2e="recommend-list-item-container"], [data-e2e="user-post-item"], a[href*="/video/"]');
+    const link = card instanceof HTMLAnchorElement ? card : card?.querySelector<HTMLAnchorElement>('a[href*="/video/"]');
+    const post = link?.href ?? location.href;
+    if (isTikTokVideo(post)) return { el: v, kind: 'video', postUrl: stripSelfHash(post) };
+  }
   const direct = src.startsWith('blob:') ? null : absUrl(src);
   if (direct) return { el: v, kind: 'video', url: direct };
   // MSE: потока с адресом не существует, зато есть страница поста. В ленте
@@ -578,7 +587,7 @@ function frameLabel(t: PickTarget): string {
   }
   // Ленты бывают такие, что пост у видео не опознать — честнее сказать заранее
   if (!t.url && !t.postUrl) return 'не понять, из какого поста видео';
-  const via = t.url ? 'видео' : 'видео — yt-dlp, до 1080p';
+  const via = t.url ? 'видео' : isTikTokVideo(t.postUrl) ? 'видео — лучшее качество' : 'видео — yt-dlp, до 1080p';
   return t.altImageUrl ? `${via} — или картинка` : via;
 }
 

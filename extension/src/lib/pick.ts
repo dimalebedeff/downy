@@ -147,6 +147,15 @@ const POST_LINK_PATTERNS = [
   /\/(p|post|tv)\/[A-Za-z0-9_-]{5,}/, // Instagram, Threads
 ];
 
+export function isTikTokVideo(url?: string): boolean {
+  return !!url && /^https?:\/\/(?:[\w-]+\.)*tiktok\.com\/(?:@[^/?#]+\/)?video\/\d+\/?(?:[?#]|$)/i.test(url);
+}
+
+export function pickerMaxHeight(pageUrl: string, variant?: string): number | undefined {
+  if (variant) return Number(variant);
+  return isTikTokVideo(pageUrl) ? undefined : 1080;
+}
+
 export function isPostLink(url: string): boolean {
   let path = url;
   try {

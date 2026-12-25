@@ -18,7 +18,7 @@ import { nextSpeed, type SpeedTrack } from './lib/speed';
 import { withCutSuffix } from './lib/cut';
 import { thumbSource } from './lib/thumb';
 import { qualityOptions } from './lib/ytdlp-formats';
-import { assetIds, imageStem, previewSiblings } from './lib/pick';
+import { assetIds, imageStem, isTikTokVideo, pickerMaxHeight, previewSiblings } from './lib/pick';
 import { pickBestMedia } from './lib/media-probe';
 import { explainYtdlpError, looksLikeAuthFailure } from './lib/ytdlp-errors';
 import { toNetscapeCookieFile, type BrowserCookie } from '../../shared/cookies';
@@ -1337,8 +1337,6 @@ async function startPageJob(tabId: number, url: string, kind: 'image' | 'video')
   return { ok: true, jobId };
 }
 
-const PICKER_MAX_HEIGHT = 1080;
-
 interface PickVariant {
   label: string;
   url?: string;
@@ -1548,7 +1546,7 @@ async function handlePick(
     // Звука нет ни у кого, а адрес страницы известен — у yt-dlp свои источники
     if (real?.probe && real.probe.hasVideo && !real.probe.hasAudio && msg.pageUrl) {
       log('page', 'ни у одного файла нет звука — уходим на yt-dlp по странице');
-      const viaPage = await startYtdlpJob(msg.pageUrl, msg.pageTitle, streams, PICKER_MAX_HEIGHT);
+      const viaPage = await startYtdlpJob(msg.pageUrl, msg.pageTitle, streams, pickerMaxHeight(msg.pageUrl));
       if (viaPage.ok) {
         if (viaPage.jobId) trackPageJob(tabId, viaPage.jobId);
         return viaPage;
@@ -1571,14 +1569,14 @@ async function handlePick(
     return res;
   }
 
-  // MSE: потока с адресом нет, качаем страницу поста через yt-dlp
+  // MSE и TikTok: качаем страницу поста через yt-dlp
   const pageUrl = msg.postUrl ?? msg.pageUrl;
   if (!pageUrl) {
     // В ленте адрес поста не всегда достаётся из разметки; адрес самой ленты
     // yt-dlp отвергает, поэтому не делаем вид, что загрузка началась
     return { ok: false, error: 'Не понять, к какому посту относится видео. Откройте пост и скачайте оттуда.' };
   }
-  if (!picked) {
+  if (!picked && (msg.wantVariants || !isTikTokVideo(pageUrl))) {
     // Попап заказывает разведку заранее, а клик по странице её опережает.
     // Ждём только когда варианты попросили явно: обычный клик должен быть
     // мгновенным, даже ценой «лучшего до 1080p» без выбора
@@ -1596,12 +1594,10 @@ async function handlePick(
       return { ok: true, variants: [], probeHint: hint };
     }
   }
-  log(
-    'page',
-    `взяли видео через yt-dlp streams=${streams} до ${msg.variantUrl ?? PICKER_MAX_HEIGHT}p ${pageUrl.slice(0, 160)}`,
-  );
   // У yt-dlp вариант приходит высотой кадра, а не адресом
-  const maxHeight = msg.variantUrl ? Number(msg.variantUrl) : PICKER_MAX_HEIGHT;
+  const maxHeight = pickerMaxHeight(pageUrl, msg.variantUrl);
+  const limit = maxHeight ? `до ${maxHeight}p` : 'без ограничения';
+  log('page', `взяли видео через yt-dlp streams=${streams} ${limit} ${pageUrl.slice(0, 160)}`);
   // В имя файла идёт «1080p60» — без веса, который висит в подписи меню
   const qualityLabel = msg.variantLabel?.split(' · ')[0];
   // Заголовок вкладки годится, только когда качаем её же. Из ленты уходит

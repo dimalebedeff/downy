@@ -5,9 +5,28 @@ import {
   bestFromSrcset,
   imageStem,
   isPostLink,
+  isTikTokVideo,
+  pickerMaxHeight,
   meetsPickThreshold,
   previewSiblings,
 } from '../src/lib/pick';
+
+describe('прицел TikTok', () => {
+  const post = 'https://www.tiktok.com/@example.user/video/1234567890?_r=1';
+  it('для конкретного ролика выбирает страницу без потолка качества', () => {
+    expect(isTikTokVideo(post)).toBe(true);
+    expect(pickerMaxHeight(post)).toBeUndefined();
+    expect(pickerMaxHeight(post, '720')).toBe(720);
+  });
+
+  it('не подменяет прямой файл лентой, фото или чужим сайтом', () => {
+    for (const url of ['https://www.tiktok.com/foryou', post.replace('/video/', '/photo/'),
+      post.replace('www.tiktok.com', 'nottiktok.com'), 'https://youtube.com/watch?v=abc']) {
+      expect(isTikTokVideo(url)).toBe(false);
+      expect(pickerMaxHeight(url)).toBe(1080);
+    }
+  });
+});
 
 describe('bestFromSrcset', () => {
   it('берёт самую большую ширину, а не последнюю запись', () => {
