@@ -85,7 +85,7 @@ function jobList(): JobInfo[] {
   });
 }
 
-/** Двигает очередь: если активной нет — стартует следующую (или резюмит вытесненную).
+/** Двигает очередь: заполняет свободные места или возобновляет вытесненную загрузку.
  *  Идемпотентна и дёшева — можно дёргать при любом удобном случае. */
 function pump(): void {
   queueOrder = normalizeOrder(queueOrder, jobs);
@@ -120,6 +120,7 @@ function pump(): void {
   dispatchJob(job, req);
   persist();
   broadcastJobs();
+  if (isTikTokVideo(job.sourceUrl)) pump();
 }
 
 /** Лёгкое (обложки, мелкое аудио) не ждёт в очереди за двухгиговым кино */
@@ -1090,7 +1091,10 @@ async function startYtdlpJob(
   // от перезаписи на хосте); разведки нет — yt-dlp именует по шаблону
   const probed = probeCache.get(pageUrl);
   const ready = probed?.status === 'ready' ? probed : undefined;
-  const title = ready?.title ?? pageTitle;
+  // В ленте заголовка может не быть. Имя нужно до запуска двух соседних
+  // заданий, чтобы хост мог занять его до появления файла на диске.
+  const title = ready?.title || pageTitle ||
+    (isTikTokVideo(pageUrl) ? new URL(pageUrl).pathname.slice(1).replace('/video/', ' ') : undefined);
   const stem = title ? buildYtdlpStem(title, pageUrl, qualityLabel, streams) : undefined;
   const filenameStem = stem ? withCutSuffix(stem, cut) : undefined;
   // Скромное аудио (вес знаем из разведки) не ждёт очередь
@@ -1881,17 +1885,16 @@ chrome.runtime.onMessage.addListener((msg: Message, sender, sendResponse) => {
         break;
       }
       case 'reorder-jobs': {
-        const { order, preemptId } = applyReorder(queueOrder, (msg.order as string[]) ?? [], jobs);
+        const { order, preemptIds } = applyReorder(queueOrder, (msg.order as string[]) ?? [], jobs);
         queueOrder = order;
-        if (preemptId) {
+        for (const preemptId of preemptIds) {
           // Наверх приехала другая — активную на паузу; её paused-событие
           // запустит pump, и новая голова стартует
           const active = jobs.get(preemptId);
           if (active) active.pausedBy = 'preempt';
           sendToCoApp({ type: 'pause', jobId: preemptId });
-        } else {
-          pump();
         }
+        if (!preemptIds.length) pump();
         persist();
         broadcastJobs();
         sendResponse({ ok: true });

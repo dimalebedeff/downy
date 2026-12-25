@@ -86,13 +86,13 @@ let binsChecked: { ffmpeg: boolean; ytdlp: boolean } | null = null;
 function binsState(): { ffmpeg: boolean; ytdlp: boolean } {
   if (!binsChecked) {
     const started = Date.now();
-    binsChecked = { ffmpeg: binWorks(ffmpegPath, '-version'), ytdlp: binWorks(ytdlpPath, '--version') };
+    binsChecked = { ffmpeg: binWorks(ffmpegPath, '-version'), ytdlp: engine.ytdlpWorks() };
     log('bins checked in', Date.now() - started, 'ms:', JSON.stringify(binsChecked));
   }
   return binsChecked;
 }
 
-const engine = createYtdlpEngine({ binDir, log });
+const engine = createYtdlpEngine({ binDir, log, accelerate: true });
 const { ffmpegPath, ytdlpPath } = engine;
 
 const defaultOutDir = path.join(os.homedir(), 'Downloads', 'downy');
@@ -694,6 +694,7 @@ function pageEnd(req: PageEndRequest): void {
 }
 
 function startYtdlp(req: YtdlpJobRequest): void {
+  let outFile: string | undefined;
   const handle = engine.download(
     {
       pageUrl: req.pageUrl,
@@ -708,6 +709,7 @@ function startYtdlp(req: YtdlpJobRequest): void {
     {
       onProgress: ytdlpProgressToEmit(req.jobId),
       onFile: (f) => {
+        outFile = f;
         const running = jobs.get(req.jobId);
         if (running) running.outFile = f;
       },
@@ -726,6 +728,7 @@ function startYtdlp(req: YtdlpJobRequest): void {
     },
   );
   const job: RunningJob = {
+    outFile,
     canceled: false,
     paused: false,
     kill() {
@@ -1208,12 +1211,16 @@ const YTDLP_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
  */
 function refreshYtdlpIfStale(): void {
   if (jobs.size > 0) return;
-  let age: number;
+  const marker = ytdlpPath + '.checked';
+  let modified: number;
   try {
-    age = Date.now() - fs.statSync(ytdlpPath).mtimeMs;
+    modified = fs.statSync(ytdlpPath).mtimeMs;
   } catch {
     return; // бинарника нет — чинить нечего, об этом скажет проверка версий
   }
+  let checked = modified;
+  try { checked = Math.max(checked, fs.statSync(marker).mtimeMs); } catch { /* первая проверка */ }
+  const age = Date.now() - checked;
   if (age < YTDLP_MAX_AGE_MS) return;
   const days = Math.round(age / 86_400_000);
   log('yt-dlp старше', days, 'дней — обновляю в фоне');
@@ -1222,7 +1229,10 @@ function refreshYtdlpIfStale(): void {
       log('yt-dlp -U не удался (не критично):', err.slice(-200));
       return;
     }
-    // Обновились — прежний вердикт о бинарниках и их флагах протух
+    try {
+      fs.writeFileSync(marker, '');
+      if (fs.statSync(ytdlpPath).mtimeMs === modified) return;
+    } catch { /* без отметки проверим ещё раз при следующем запуске */ }
     binsChecked = null;
     forgetYtdlpArgs();
     log('yt-dlp обновлён');

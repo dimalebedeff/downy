@@ -19,6 +19,19 @@ function jobsMap(...list: JobInfo[]): Map<string, JobInfo> {
   return new Map(list.map((j) => [j.jobId, j]));
 }
 
+it('два TikTok одновременно, без обгона следующего фильма', () => {
+  const tt = (id: string, state: JobInfo['state']) => ({
+    ...job(id, state), sourceUrl: 'https://www.tiktok.com/@a/video/123',
+  });
+  const jobs = jobsMap(tt('a', 'running'), tt('b', 'queued'), tt('c', 'queued'), job('d', 'queued'));
+  expect(nextToStart(['a', 'b', 'c'], jobs)).toBe('b');
+  expect(nextToStart(['a', 'd', 'b'], jobs)).toBeUndefined();
+  jobs.get('b')!.state = 'starting';
+  expect(nextToStart(['a', 'b', 'c'], jobs)).toBeUndefined();
+  expect(applyReorder(['a', 'b', 'c'], ['c', 'a', 'b'], jobs).preemptIds).toEqual(['b']);
+  expect(applyReorder(['a', 'b', 'd'], ['d', 'a', 'b'], jobs).preemptIds).toEqual(['a', 'b']);
+});
+
 describe('isUnfinished', () => {
   it('очередь — это queued/starting/running/paused', () => {
     expect(isUnfinished('queued')).toBe(true);
@@ -98,21 +111,21 @@ describe('applyReorder', () => {
     const jobs = jobsMap(job('a', 'running'), job('b', 'queued'), job('c', 'queued'));
     const res = applyReorder(['a', 'b', 'c'], ['a', 'c', 'b'], jobs);
     expect(res.order).toEqual(['a', 'c', 'b']);
-    expect(res.preemptId).toBeUndefined();
+    expect(res.preemptIds).toEqual([]);
   });
 
   it('queued выше активной — вытеснение', () => {
     const jobs = jobsMap(job('a', 'running'), job('b', 'queued'));
     const res = applyReorder(['a', 'b'], ['b', 'a'], jobs);
     expect(res.order).toEqual(['b', 'a']);
-    expect(res.preemptId).toBe('a');
+    expect(res.preemptIds).toEqual(['a']);
   });
 
   it('пауза юзера выше активной — вытеснения нет', () => {
     const jobs = jobsMap(job('a', 'running'), job('b', 'paused', 'user'));
     const res = applyReorder(['a', 'b'], ['b', 'a'], jobs);
     expect(res.order).toEqual(['b', 'a']);
-    expect(res.preemptId).toBeUndefined();
+    expect(res.preemptIds).toEqual([]);
   });
 
   it('фильтрует чужие id и дописывает пропавшие из желаемого', () => {

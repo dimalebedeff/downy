@@ -1,7 +1,8 @@
 import type { JobInfo } from './types';
+import { isTikTokVideo } from './pick';
 
 /**
- * Логика очереди загрузок: качается одна (первая по порядку), остальные ждут.
+ * Одно место, для двух соседних роликов TikTok — второе.
  * Чистые функции — состоянием (order + jobs) владеет background.
  */
 
@@ -36,17 +37,15 @@ export const MAX_AUTO_RESUMES = 3;
  * которую человек поставил своей рукой.
  */
 export function nextToStart(order: string[], jobs: Map<string, JobInfo>): string | undefined {
+  const active = order.map(id => jobs.get(id)).filter(j => j?.state === 'starting' || j?.state === 'running');
+  if (active.length > 1 || (active.length && !isTikTokVideo(active[0]?.sourceUrl))) return undefined;
   for (const id of order) {
     const j = jobs.get(id);
     if (!j) continue;
-    if (j.state === 'starting' || j.state === 'running') return undefined;
-  }
-  for (const id of order) {
-    const j = jobs.get(id);
-    if (!j) continue;
-    if (j.state === 'queued') return id;
-    if (j.state === 'paused' && j.pausedBy === 'preempt') return id;
-    if (j.state === 'paused' && j.pausedBy === 'dropped' && (j.autoResumes ?? 0) < MAX_AUTO_RESUMES) return id;
+    if (j.state === 'queued' || (j.state === 'paused' && (j.pausedBy === 'preempt' ||
+      (j.pausedBy === 'dropped' && (j.autoResumes ?? 0) < MAX_AUTO_RESUMES)))) {
+      return !active.length || isTikTokVideo(j.sourceUrl) ? id : undefined;
+    }
   }
   return undefined;
 }
@@ -73,7 +72,7 @@ export function applyReorder(
   current: string[],
   desired: string[],
   jobs: Map<string, JobInfo>,
-): { order: string[]; preemptId?: string } {
+): { order: string[]; preemptIds: string[] } {
   const known = new Set(normalizeOrder(current, jobs));
   const order = desired.filter((id) => known.has(id));
   const placed = new Set(order);
@@ -81,13 +80,13 @@ export function applyReorder(
     if (!placed.has(id)) order.push(id);
   }
 
-  let preemptId: string | undefined;
   const head = jobs.get(order[0] ?? '');
-  if (head?.state === 'queued') {
-    const active = [...jobs.values()].find((j) => j.state === 'running' || j.state === 'starting');
-    if (active && active.jobId !== head.jobId) preemptId = active.jobId;
-  }
-  return { order, preemptId };
+  const preemptIds = head?.state === 'queued' ? order.filter((id, i) => {
+    const job = jobs.get(id);
+    if (i === 1 && isTikTokVideo(head.sourceUrl) && isTikTokVideo(job?.sourceUrl)) return false;
+    return job?.state === 'running' || job?.state === 'starting';
+  }) : [];
+  return { order, preemptIds };
 }
 
 /**

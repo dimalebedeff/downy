@@ -21,10 +21,44 @@ const BASE_ARGS = ['--newline', '--encoding', 'utf-8'];
 
 /** Ответ справки на путь: спрашиваем один раз, дальше из памяти */
 const commonArgsCache = new Map<string, string[]>();
+const flagCache = new Map<string, string>();
+
+/** Сохраняем только наличие известных флагов, никогда не команды и пути. */
+function capabilities(bin: string): string {
+  const cached = flagCache.get(bin);
+  if (cached !== undefined) return cached;
+  const flags = readCapabilities(bin);
+  flagCache.set(bin, flags);
+  return flags;
+}
+
+function readCapabilities(bin: string): string {
+  if (!path.isAbsolute(bin)) return readHelp(bin);
+  const file = bin + '.flags.json';
+  let key: string;
+  try {
+    const stat = fs.statSync(bin);
+    key = `1:${stat.size}:${stat.mtimeMs}`;
+  } catch {
+    return readHelp(bin);
+  }
+  try {
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (saved.key === key && typeof saved.flags === 'string') return saved.flags;
+  } catch { /* первый запуск */ }
+  const help = readHelp(bin);
+  const flags = ['--js-runtimes', '--plugin-dirs', '--use-postprocessor', '--load-info-json']
+    .filter(flag => help.includes(flag)).join(' ');
+  if (flags) {
+    try { fs.writeFileSync(file, JSON.stringify({ key, flags })); } catch { /* read-only */ }
+  }
+  return flags;
+}
 
 /** После обновления качалки набор флагов мог измениться — спросим заново */
 export function forgetYtdlpArgs(): void {
   commonArgsCache.clear();
+  flagCache.clear();
 }
 
 /** Справка этой сборки: по ней видно, какие флаги она знает. Неизвестный
@@ -63,7 +97,7 @@ export function ytdlpCommonArgs(ytdlpPath: string): string[] {
   const cached = commonArgsCache.get(ytdlpPath);
   if (cached) return cached;
   const args = [...BASE_ARGS];
-  const help = readHelp(ytdlpPath);
+  const help = capabilities(ytdlpPath);
   if (help.includes('--js-runtimes')) args.push('--js-runtimes', `node:${process.execPath}`);
   const plugins = pluginDir(ytdlpPath);
   if (plugins && help.includes('--plugin-dirs')) args.push('--plugin-dirs', plugins);
@@ -84,11 +118,11 @@ export function binWorks(bin: string, versionArg: string): boolean {
   }
 }
 
-export function uniquePath(dir: string, filename: string): string {
+export function uniquePath(dir: string, filename: string, reserved?: Set<string>): string {
   const ext = path.extname(filename);
   const stem = filename.slice(0, filename.length - ext.length);
   let candidate = path.join(dir, filename);
-  for (let i = 2; fs.existsSync(candidate); i++) {
+  for (let i = 2; fs.existsSync(candidate) || fs.existsSync(candidate + '.part') || reserved?.has(candidate.toLowerCase()); i++) {
     candidate = path.join(dir, `${stem} (${i})${ext}`);
   }
   return candidate;
@@ -274,13 +308,23 @@ export interface YtdlpEngine {
   download(opts: YtdlpDownloadOptions, events: YtdlpDownloadEvents): YtdlpDownloadHandle;
 }
 
-export function createYtdlpEngine(o: { binDir: string; log?: Log }): YtdlpEngine {
+export function createYtdlpEngine(o: { binDir: string; log?: Log; accelerate?: boolean }): YtdlpEngine {
   const log: Log = o.log ?? (() => {});
   const binDir = o.binDir;
   const ffmpegPath = findBin(binDir, 'ffmpeg');
   const ytdlpPath = findBin(binDir, 'yt-dlp');
 
-  let ytdlpOkCache: boolean | null = null;
+  const reserved = new Set<string>();
+  const ready = new Map<string, { raw: Buffer; timer: NodeJS.Timeout }>();
+  function takeProbe(pageUrl: string): Buffer | undefined {
+    const entry = ready.get(pageUrl);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    ready.delete(pageUrl);
+    return entry.raw;
+  }
+  const fastSite = (url: string) => o.accelerate &&
+    /^https?:\/\/(?:[\w-]+\.)*(?:youtube\.com|youtu\.be|tiktok\.com)\//i.test(url);
 
   function probe(pageUrl: string, opts: { cookieFile?: string; timeoutMs?: number } = {}): Promise<ProbeResult> {
     const timeoutMs = opts.timeoutMs ?? PROBE_TIMEOUT_MS;
@@ -319,7 +363,9 @@ export function createYtdlpEngine(o: { binDir: string; log?: Log }): YtdlpEngine
           return;
         }
         try {
-          const info = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+          const raw = Buffer.concat(chunks);
+          const info = JSON.parse(raw.toString('utf8')) as {
+            is_live?: boolean;
             title?: string;
             thumbnail?: string;
             duration?: number | null;
@@ -333,6 +379,13 @@ export function createYtdlpEngine(o: { binDir: string; log?: Log }): YtdlpEngine
             sizeBytes: formatSize(f, info.duration),
           }));
           log('probe done', formats.length, 'formats');
+          // Подписанные URL живут только в памяти. Сессии с cookies не кешируем.
+          if (fastSite(pageUrl) && !opts.cookieFile && !info.is_live && formats.length && raw.length < 4_000_000) {
+            takeProbe(pageUrl);
+            if (ready.size >= 6) takeProbe(ready.keys().next().value!);
+            const timer = setTimeout(() => ready.delete(pageUrl), 60_000).unref();
+            ready.set(pageUrl, { raw, timer });
+          }
           finish({ ok: true, title: info.title, thumbnailUrl: info.thumbnail, durationSec: info.duration ?? undefined, formats });
         } catch (e) {
           finish({ ok: false, error: `Разбор ответа yt-dlp: ${e instanceof Error ? e.message : String(e)}` });
@@ -341,7 +394,7 @@ export function createYtdlpEngine(o: { binDir: string; log?: Log }): YtdlpEngine
     });
   }
 
-  function download(opts: YtdlpDownloadOptions, events: YtdlpDownloadEvents): YtdlpDownloadHandle {
+  function download(opts: YtdlpDownloadOptions, events: YtdlpDownloadEvents, fresh = false): YtdlpDownloadHandle {
     const noop: YtdlpDownloadHandle = { cancel() {}, pause() {} };
     try {
       fs.mkdirSync(opts.outDir, { recursive: true });
@@ -356,7 +409,8 @@ export function createYtdlpEngine(o: { binDir: string; log?: Log }): YtdlpEngine
     let presetOutFile = '';
     if (opts.resumePath || opts.filenameStem) {
       // Резюм продолжает тот же файл; новое имя защищаем от перезаписи
-      presetOutFile = opts.resumePath ?? uniquePath(opts.outDir, opts.filenameStem + (streams === 'audio' ? '.m4a' : '.mp4'));
+      presetOutFile = opts.resumePath ?? uniquePath(opts.outDir, opts.filenameStem + (streams === 'audio' ? '.m4a' : '.mp4'), reserved);
+      reserved.add(presetOutFile.toLowerCase());
       args.push('-o', presetOutFile);
       // Контейнер в имени обещан — держим слово, даже если лучший кодек в webm
       if (streams === 'both') args.push('--merge-output-format', 'mp4');
@@ -374,22 +428,38 @@ export function createYtdlpEngine(o: { binDir: string; log?: Log }): YtdlpEngine
     // кадрам). Ютубу не предлагаем — его SABR-потоки ffmpeg не читает
     if (opts.cut) args.push('--download-sections', `*${opts.cut.fromSec ?? 0}-${opts.cut.toSec ?? 'inf'}`);
     if (opts.cookieFile) args.push('--cookies', opts.cookieFile);
-    args.push(opts.pageUrl);
+    // --force-overwrites скачал бы подготовленные дорожки второй раз.
+    const fast = fastSite(opts.pageUrl) && !!presetOutFile && !opts.cut && !opts.resumePath && args.includes('--plugin-dirs');
+    const flags = fast ? capabilities(ytdlpPath) : '';
+    const plugin = path.join(binDir, '../plugins/downy/yt_dlp_plugins/postprocessor/downy_parallel.py');
+    if (fast && !fresh && flags.includes('--use-postprocessor') && fs.existsSync(plugin)) {
+      args.push('--use-postprocessor', 'DownyParallel:when=before_dl');
+    }
+    const cached = fast && !fresh && !opts.cookieFile && flags.includes('--load-info-json') ? takeProbe(opts.pageUrl) : undefined;
+    if (cached) {
+      args.push('--load-info-json', '-');
+      log('yt-dlp: используем готовую разведку');
+    } else args.push(opts.pageUrl);
 
     log('yt-dlp start', opts.pageUrl, 'streams:', streams, 'maxHeight:', opts.maxHeight ?? 'best');
-    const child = spawn(ytdlpPath, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn(ytdlpPath, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    child.stdin.on('error', () => {}); // ранний отказ yt-dlp закроет stdin
+    child.stdin.end(cached);
 
     let canceled = false;
     let paused = false;
     let outFile = presetOutFile;
     let errTail = '';
     let settled = false;
+    let retry: YtdlpDownloadHandle | undefined;
     if (presetOutFile) events.onFile?.(presetOutFile);
 
     // Какие дорожки выбраны — в лог: иначе жалобу на качество не разобрать
     child.stdout?.on('data', (d: Buffer) => {
       const picked = d.toString().match(/Downloading \d+ format\(s\): (\S+)/);
       if (picked) log('yt-dlp формат:', picked[1]);
+      const parallel = d.toString().match(/\[DownyParallel\] ([^\r\n]+)/);
+      if (parallel) log('yt-dlp parallel:', parallel[1]);
     });
     child.stdout?.on('data', makeYtdlpStdoutHandler(
       (p) => events.onProgress?.(p),
@@ -408,6 +478,7 @@ export function createYtdlpEngine(o: { binDir: string; log?: Log }): YtdlpEngine
     child.on('error', (e) => {
       if (settled) return;
       settled = true;
+      reserved.delete(presetOutFile.toLowerCase());
       log('yt-dlp spawn error', e.message);
       events.onFinish({ state: 'error', message: `Не удалось запустить yt-dlp: ${e.message}` });
     });
@@ -415,6 +486,7 @@ export function createYtdlpEngine(o: { binDir: string; log?: Log }): YtdlpEngine
     child.on('close', (code) => {
       if (settled) return;
       settled = true;
+      reserved.delete(presetOutFile.toLowerCase());
       log('yt-dlp exit', code, 'canceled:', canceled, 'paused:', paused);
       if (paused) {
         // Хвосты .part остаются на диске — по ним yt-dlp продолжит.
@@ -434,6 +506,9 @@ export function createYtdlpEngine(o: { binDir: string; log?: Log }): YtdlpEngine
         } else {
           events.onFinish({ state: 'done', outFile });
         }
+      } else if (!fresh && (cached || /DownyParallel|no such option: --use-postprocessor/i.test(errTail))) {
+        log('yt-dlp: повтор штатным способом');
+        retry = download(opts, events, true);
       } else {
         events.onFinish({ state: 'error', message: errTail.slice(-500) || `exit code ${code}` });
       }
@@ -441,10 +516,12 @@ export function createYtdlpEngine(o: { binDir: string; log?: Log }): YtdlpEngine
 
     return {
       cancel() {
+        if (retry) return retry.cancel();
         canceled = true;
         killProcessTree(child);
       },
       pause() {
+        if (retry) return retry.pause();
         paused = true;
         killProcessTree(child);
       },
@@ -455,8 +532,8 @@ export function createYtdlpEngine(o: { binDir: string; log?: Log }): YtdlpEngine
     ffmpegPath,
     ytdlpPath,
     ytdlpWorks() {
-      if (ytdlpOkCache == null) ytdlpOkCache = binWorks(ytdlpPath, '--version');
-      return ytdlpOkCache;
+      // Успешный --help уже проверил бинарник. Не распаковываем его ещё раз.
+      return !!capabilities(ytdlpPath) || binWorks(ytdlpPath, '--version');
     },
     probe,
     download,
